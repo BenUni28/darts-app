@@ -21,7 +21,7 @@ export function calcTurn(remaining, scored, doubleOut = true, lastDart = null) {
     return { isBust: true, isWin: false, newRemaining: remaining }
   }
 
-  if (newRemaining === 1) {
+  if (newRemaining === 1 && doubleOut) {
     return { isBust: true, isWin: false, newRemaining: remaining }
   }
 

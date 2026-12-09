@@ -1145,3 +1145,37 @@ h3 { font-size: 10px; color: var(--white); margin-bottom: var(--space-3); }
   #app      { padding: var(--space-3); }
   .logo     { font-size: 8px; }
 }
+
+/* --- Match result (overall score after a best-of series) --- */
+.match-score {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.match-score-player {
+  background: var(--surface);
+  border: 2px solid var(--border);
+  padding: var(--space-4) var(--space-5);
+  min-width: 120px;
+}
+.match-score-player.winner {
+  border-color: var(--gold);
+  box-shadow: 0 0 16px #ffd70055;
+}
+.match-score-legs {
+  font-family: var(--font-pixel);
+  font-size: clamp(32px, 6vw, 56px);
+  color: var(--muted);
+  margin-bottom: var(--space-3);
+}
+.match-score-player.winner .match-score-legs {
+  color: var(--gold);
+  text-shadow: var(--glow-gold);
+}
+.match-score-sep {
+  font-family: var(--font-pixel);
+  font-size: clamp(24px, 4vw, 40px);
+  color: var(--muted);
+}

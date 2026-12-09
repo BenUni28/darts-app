@@ -25,8 +25,8 @@ export async function homePage(appEl) {
             <h2 class="mb-4">LEGS</h2>
             <div class="flex gap-2" id="legs-btns">
               <button class="btn btn-primary legs-btn active" data-legs="1">1</button>
-              <button class="btn btn-ghost  legs-btn" data-legs="3">BEST OF 3</button>
-              <button class="btn btn-ghost  legs-btn" data-legs="5">BEST OF 5</button>
+              <button class="btn btn-ghost  legs-btn" data-legs="2">BEST OF 3</button>
+              <button class="btn btn-ghost  legs-btn" data-legs="3">BEST OF 5</button>
             </div>
           </div>
 

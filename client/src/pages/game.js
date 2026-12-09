@@ -1,38 +1,11 @@
 import { api } from '../api.js'
 import { navigate } from '../router.js'
+import { getCheckout } from '../checkout.js'
 
-const CHECKOUTS = {
-  170:'T20 T20 DB', 167:'T20 T19 DB', 164:'T20 T18 DB', 161:'T20 T17 DB',
-  160:'T20 T20 D20', 158:'T20 T20 D19', 157:'T20 T19 D20', 156:'T20 T20 D18',
-  155:'T20 T19 D19', 154:'T20 T18 D20', 153:'T20 T19 D18', 152:'T20 T20 D16',
-  151:'T20 T17 D20', 150:'T20 T20 D15', 149:'T20 T19 D16', 148:'T20 T20 D14',
-  147:'T20 T17 D18', 146:'T20 T18 D16', 145:'T20 T15 D20', 144:'T20 T20 D12',
-  143:'T20 T17 D16', 142:'T20 T14 D20', 141:'T20 T19 D12', 140:'T20 T20 D10',
-  139:'T20 T13 D20', 138:'T20 T18 D12', 137:'T20 T19 D10', 136:'T20 T20 D8',
-  135:'T20 T17 D12', 134:'T20 T14 D16', 133:'T20 T19 D8', 132:'T20 T16 D12',
-  131:'T20 T13 D16', 130:'T20 T18 D8', 129:'T19 T16 D12', 128:'T18 T18 D11',
-  127:'T20 T17 D8', 126:'T19 T19 D6', 125:'T20 T15 D10', 124:'T20 T16 D8',
-  123:'T19 T16 D9', 122:'T18 T18 D7', 121:'T20 T11 D14', 120:'T20 S20 D20',
-  119:'T20 S19 D20', 118:'T20 S18 D20', 117:'T20 S17 D20', 116:'T20 S16 D20',
-  115:'T20 S15 D20', 114:'T20 S14 D20', 113:'T20 S13 D20', 112:'T20 S12 D20',
-  111:'T20 S11 D20', 110:'T20 DB', 109:'T20 D25', 108:'T20 D24', 107:'T19 D25',
-  106:'T20 D23', 105:'T20 D22', 104:'T18 D25', 103:'T19 D23', 102:'T20 D21',
-  101:'T17 D25', 100:'T20 D20', 99:'T19 S10 D16', 98:'T20 D19', 97:'T19 D20',
-  96:'T20 D18', 95:'T19 D19', 94:'T18 D20', 93:'T19 D18', 92:'T20 D16',
-  91:'T17 D20', 90:'T20 D15', 89:'T19 D16', 88:'T20 D14', 87:'T17 D18',
-  86:'T18 D16', 85:'T15 D20', 84:'T20 D12', 83:'T17 D16', 82:'T14 D20',
-  81:'T19 D12', 80:'T20 D10', 79:'T13 D20', 78:'T18 D12', 77:'T19 D10',
-  76:'T20 D8', 75:'T17 D12', 74:'T14 D16', 73:'T19 D8', 72:'T16 D12',
-  71:'T13 D16', 70:'T18 D8', 69:'T19 D6', 68:'T20 D4', 67:'T17 D8',
-  66:'T10 D18', 65:'T15 D10', 64:'T16 D8', 63:'T13 D12', 62:'T10 D16',
-  61:'T15 D8', 60:'S20 D20', 59:'S19 D20', 58:'S18 D20', 57:'S17 D20',
-  56:'S16 D20', 55:'S15 D20', 54:'S14 D20', 53:'S13 D20', 52:'S20 D16',
-  51:'S19 D16', 50:'DB', 40:'D20', 38:'D19', 36:'D18', 34:'D17', 32:'D16',
-  30:'D15', 28:'D14', 26:'D13', 24:'D12', 22:'D11', 20:'D10', 18:'D9',
-  16:'D8', 14:'D7', 12:'D6', 10:'D5', 8:'D4', 6:'D3', 4:'D2', 2:'D1'
+// Checkout route as display strings, honouring darts left & double-out rule
+function checkoutFor(game, remaining, dartsLeft = 3) {
+  return getCheckout(remaining, dartsLeft, game.double_out !== 0)
 }
-
-function getCheckout(remaining) { return CHECKOUTS[remaining] ?? null }
 
 const CRICKET_SEGMENTS = [20, 19, 18, 17, 16, 15, 25]
 
@@ -142,6 +115,44 @@ export async function gamePage(appEl, params) {
   let dartEntries  = []
   let kbBuffer     = ''
 
+  const doubleOut = game.double_out !== 0
+  let renderedStarterId = null   // who was on the left in the last render
+  let justFinished = false       // match decided during this visit → auto-return home
+
+  // ─── Display order: the player who throws first this leg is always on the left.
+  // Mirrors the server's rotation (leg n → offset (n-1) % players).
+  function orderedPlayers() {
+    const players = [...game.players].sort((a, b) => a.turn_order - b.turn_order)
+    const legNo   = game.activeLeg?.leg_number ?? 1
+    const offset  = (legNo - 1) % players.length
+    return [...players.slice(offset), ...players.slice(0, offset)]
+  }
+
+  // ─── FLIP animation: slide elements with the same data-flip key from their old
+  // position to the new one after a re-render (used when the starter swaps sides).
+  function captureFlip() {
+    const rects = new Map()
+    appEl.querySelectorAll('[data-flip]').forEach(el =>
+      rects.set(el.dataset.flip, el.getBoundingClientRect()))
+    return rects
+  }
+
+  function playFlip(oldRects) {
+    appEl.querySelectorAll('[data-flip]').forEach(el => {
+      const old = oldRects.get(el.dataset.flip)
+      if (!old) return
+      const now = el.getBoundingClientRect()
+      const dx = old.left - now.left
+      const dy = old.top  - now.top
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+      el.animate([
+        { transform: `translate(${dx}px, ${dy}px)`, zIndex: 2 },
+        { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 18}px)`, zIndex: 2, offset: 0.5 },
+        { transform: 'translate(0, 0)', zIndex: 2 },
+      ], { duration: 650, easing: 'cubic-bezier(.5,0,.25,1)' })
+    })
+  }
+
   // ─── Cricket marks helper ────────────────────────────────────────────────────
   function marksSymbol(marks) {
     if (marks === 0) return ''
@@ -153,7 +164,7 @@ export async function gamePage(appEl, params) {
   // ─── Cricket scoreboard / marks table ────────────────────────────────────────
   function cricketBoardHTML() {
     const cs = game.cricketState ?? {}
-    const players = game.players
+    const players = orderedPlayers()
 
     // Points total per player
     const totals = players.map(p => {
@@ -167,7 +178,7 @@ export async function gamePage(appEl, params) {
         <div class="cricket-header">
           <div class="cricket-seg-label"></div>
           ${players.map((p, i) => `
-            <div class="cricket-player-col ${p.id === game.currentPlayerId ? 'active' : ''}">
+            <div class="cricket-player-col ${p.id === game.currentPlayerId ? 'active' : ''}" data-flip="h-${p.id}">
               <div class="cricket-player-name">${p.avatar ?? '🎯'} ${p.name}</div>
               <div class="cricket-points" id="score-${p.id}">${totals[i]}</div>
             </div>
@@ -184,7 +195,7 @@ export async function gamePage(appEl, params) {
                 const marks = cs[p.id]?.[seg]?.marks ?? 0
                 const pts   = cs[p.id]?.[seg]?.points ?? 0
                 return `
-                  <div class="cricket-cell ${marks >= 3 ? 'cricket-closed' : ''}">
+                  <div class="cricket-cell ${marks >= 3 ? 'cricket-closed' : ''}" data-flip="c-${seg}-${p.id}">
                     <span class="cricket-marks">${marksSymbol(marks)}</span>
                     ${pts > 0 ? `<span class="cricket-pts">+${pts}</span>` : ''}
                   </div>
@@ -198,7 +209,7 @@ export async function gamePage(appEl, params) {
         <div class="cricket-row cricket-totals-row">
           <div class="cricket-seg-label">PTS</div>
           ${players.map((p, i) => `
-            <div class="cricket-cell"><strong class="text-gold">${totals[i]}</strong></div>
+            <div class="cricket-cell" data-flip="t-${p.id}"><strong class="text-gold">${totals[i]}</strong></div>
           `).join('')}
         </div>
 
@@ -206,7 +217,7 @@ export async function gamePage(appEl, params) {
           <div class="cricket-row" style="border-top:1px solid var(--border)">
             <div class="cricket-seg-label" style="font-size:8px">LEGS</div>
             ${players.map(p => `
-              <div class="cricket-cell" style="font-size:10px">${p.legs_won}</div>
+              <div class="cricket-cell" style="font-size:10px" data-flip="l-${p.id}">${p.legs_won}</div>
             `).join('')}
           </div>
         ` : ''}
@@ -216,8 +227,8 @@ export async function gamePage(appEl, params) {
 
   // ─── X01 Scoreboard HTML ─────────────────────────────────────────────────────
   function scoreboardHTML() {
-    return game.players.map(p => `
-      <div class="player-card ${p.id === game.currentPlayerId ? 'active' : ''}">
+    return orderedPlayers().map(p => `
+      <div class="player-card ${p.id === game.currentPlayerId ? 'active' : ''}" data-flip="p-${p.id}">
         <div class="player-name">${p.avatar ?? '🎯'} ${p.name}</div>
         ${game.legs_to_win > 1
           ? `<div class="text-muted mb-3" style="font-size:11px">LEGS: ${p.legs_won}</div>`
@@ -266,13 +277,13 @@ export async function gamePage(appEl, params) {
   }
 
   // Updates the checkout hint after each dart in X01 mode.
-  function updateCheckoutHint(remaining) {
+  function updateCheckoutHint(remaining, dartsLeft) {
     const el = document.getElementById('checkout-hint')
     if (!el) return
-    const checkout = remaining > 1 && remaining <= 170 ? getCheckout(remaining) : null
+    const checkout = checkoutFor(game, remaining, dartsLeft)
     if (checkout) {
       el.querySelector('.checkout-hint-darts').innerHTML =
-        checkout.split(' ').map(d => `<span class="checkout-dart">${d}</span>`).join('')
+        checkout.map(d => `<span class="checkout-dart">${d}</span>`).join('')
       el.style.display = ''
     } else {
       el.style.display = 'none'
@@ -284,8 +295,10 @@ export async function gamePage(appEl, params) {
     const total     = dartEntries.reduce((s, d) => s + d.score, 0)
     const remaining = currentPlayer?.remaining ?? 0
     const preview   = remaining - total
-    const isBust    = !isCricket && dartEntries.length > 0 && (preview < 0 || preview === 1)
-    const isCheckout= !isCricket && dartEntries.length > 0 && preview === 0
+    const lastMult  = dartEntries.at(-1)?.multiplier
+    const isBust    = !isCricket && dartEntries.length > 0 && (preview < 0 ||
+                      (doubleOut && (preview === 1 || (preview === 0 && lastMult !== 2))))
+    const isCheckout= !isCricket && dartEntries.length > 0 && preview === 0 && !isBust
     const done      = dartEntries.length >= 3
 
     // In Cricket mode only show relevant segments; in X01 show all 1-20
@@ -342,9 +355,15 @@ export async function gamePage(appEl, params) {
   function renderPage() {
     if (game.status === 'completed') { renderSummary(); return }
 
+    // Starter changed (new leg or undo across legs) → animate the swap
+    const starterId = orderedPlayers()[0]?.id
+    const animateSwap = renderedStarterId !== null && renderedStarterId !== starterId
+    const oldRects  = animateSwap ? captureFlip() : null
+    renderedStarterId = starterId
+
     const currentPlayer = game.players.find(p => p.id === game.currentPlayerId)
-    const checkout = !isCricket && (currentPlayer?.remaining <= 170)
-      ? getCheckout(currentPlayer.remaining) : null
+    const checkout = !isCricket && currentPlayer
+      ? checkoutFor(game, currentPlayer.remaining, 3) : null
 
     appEl.innerHTML = `
       <div class="anim-fade-in">
@@ -369,7 +388,7 @@ export async function gamePage(appEl, params) {
           <div id="checkout-hint" class="checkout-hint mb-4"${checkout ? '' : ' style="display:none"'}>
             <div class="checkout-hint-label">★ CHECKOUT ★</div>
             <div class="checkout-hint-darts">
-              ${checkout ? checkout.split(' ').map(d => `<span class="checkout-dart">${d}</span>`).join('') : ''}
+              ${checkout ? checkout.map(d => `<span class="checkout-dart">${d}</span>`).join('') : ''}
             </div>
           </div>
         ` : ''}
@@ -393,6 +412,7 @@ export async function gamePage(appEl, params) {
       </div>
     `
 
+    if (animateSwap) playFlip(oldRects)
     bindAll(currentPlayer)
   }
 
@@ -412,15 +432,17 @@ export async function gamePage(appEl, params) {
     if (!isCricket) {
       const total   = dartEntries.reduce((s, d) => s + d.score, 0)
       const preview = currentPlayer.remaining - total
-      const isBust  = preview < 0 || preview === 1
-      const isWin   = preview === 0
+      const lastDart = dartEntries.at(-1)
+      const isBust  = preview < 0 || (doubleOut && preview === 1) ||
+                      (doubleOut && preview === 0 && lastDart.multiplier !== 2)
+      const isWin   = preview === 0 && !isBust
       if (isBust || isWin) autoSubmit = true
       // Update checkout hint for the remaining score after this dart
       if (!isBust && !isWin) {
         // Re-render input area first so hint element exists, then update it
         document.getElementById('input-area').innerHTML = dartInputHTML(currentPlayer)
         bindInputArea(currentPlayer)
-        updateCheckoutHint(preview)
+        updateCheckoutHint(preview, 3 - dartEntries.length)
       } else {
         document.getElementById('input-area').innerHTML = dartInputHTML(currentPlayer)
         bindInputArea(currentPlayer)
@@ -606,6 +628,7 @@ export async function gamePage(appEl, params) {
       } else if (result.isWin) {
         flashScore(currentPlayer.id, 'win')
         showWinAnimation(currentPlayer.name, result.gameComplete)
+        if (result.gameComplete) justFinished = true
       } else {
         flashScore(currentPlayer.id, 'normal')
       }
@@ -617,39 +640,77 @@ export async function gamePage(appEl, params) {
     }
   }
 
-  // ─── Game summary ────────────────────────────────────────────────────────────
+  // ─── Match result ────────────────────────────────────────────────────────────
+  // Shown once the match is decided. If it was just won in this session the
+  // page counts down and returns to the home page automatically.
+  let homeTimer = null
+  function clearHomeTimer() { clearInterval(homeTimer); homeTimer = null }
+
   function renderSummary() {
-    const winner = game.players.find(p => p.id === game.winner_id)
+    clearHomeTimer()
+    const winner  = game.players.find(p => p.id === game.winner_id)
+    const players = [...game.players].sort((a, b) => a.turn_order - b.turn_order)
+    const n       = game.legs_to_win
+    const format  = n === 1 ? 'SINGLE LEG'
+                  : players.length === 2 ? `BEST OF ${n * 2 - 1}` : `FIRST TO ${n}`
+
     appEl.innerHTML = `
-      <div class="anim-fade-in text-center">
-        <h1 class="anim-win-pulse" style="color:var(--gold)">★ GAME OVER ★</h1>
+      <div class="anim-fade-in text-center match-result">
+        <h1 class="anim-win-pulse" style="color:var(--gold)">★ MATCH OVER ★</h1>
+        <div class="text-muted mt-3" style="font-size:10px;letter-spacing:2px">${game.game_type} · ${format}</div>
+
         <div class="card mt-5 mb-5">
-          <div class="score-value score-lg text-gold mb-4">${winner?.name ?? 'Unknown'}</div>
+          <div class="score-value score-lg text-gold mb-4">${winner?.avatar ?? '🏆'} ${winner?.name ?? 'Unknown'}</div>
           <div style="font-size:11px;color:var(--muted)">WINS THE MATCH</div>
         </div>
-        <div class="grid-2 gap-4 mb-5">
-          ${game.players.map(p => `
-            <div class="card">
+
+        <div class="match-score mb-5">
+          ${players.map((p, i) => `
+            ${i > 0 ? '<div class="match-score-sep">:</div>' : ''}
+            <div class="match-score-player ${p.id === game.winner_id ? 'winner' : ''}">
+              <div class="match-score-legs">${p.legs_won}</div>
               <div class="player-name">${p.avatar ?? '🎯'} ${p.name}</div>
-              <div class="text-muted mt-3" style="font-size:11px">LEGS WON: ${p.legs_won}</div>
             </div>
           `).join('')}
         </div>
+
+        ${justFinished ? `
+          <div class="text-muted mb-4" style="font-size:10px;letter-spacing:1px" id="home-countdown"></div>
+        ` : ''}
+
         <div class="flex gap-4" style="justify-content:center">
-          <button class="btn btn-primary" id="play-again-btn">PLAY AGAIN</button>
-          <button class="btn btn-ghost" onclick="window.location.hash='/'">HOME</button>
+          <button class="btn btn-primary" id="home-btn">HOME</button>
+          <button class="btn btn-ghost"   id="play-again-btn">PLAY AGAIN</button>
         </div>
       </div>
     `
-    document.getElementById('play-again-btn')?.addEventListener('click', async () => {
+
+    document.getElementById('home-btn').addEventListener('click', () => {
+      clearHomeTimer(); navigate('/')
+    })
+    document.getElementById('play-again-btn').addEventListener('click', async () => {
+      clearHomeTimer()
       const newGame = await api.games.create({
         game_type:    game.game_type,
-        player_ids:   game.players.sort((a,b) => a.turn_order - b.turn_order).map(p => p.id),
+        player_ids:   players.map(p => p.id),
         legs_to_win:  game.legs_to_win,
         double_out:   game.double_out
       })
       navigate(`/game/${newGame.id}`)
     })
+
+    if (justFinished) {
+      let secs = 10
+      const el = document.getElementById('home-countdown')
+      const tick = () => { el.textContent = `ZURÜCK ZUM START IN ${secs}s` }
+      tick()
+      homeTimer = setInterval(() => {
+        secs--
+        if (secs <= 0) { clearHomeTimer(); navigate('/'); return }
+        tick()
+      }, 1000)
+      window.addEventListener('hashchange', clearHomeTimer, { once: true })
+    }
   }
 
   function flashScore(playerId, type) {
