@@ -44,11 +44,9 @@ export const api = {
   },
 
   stats: {
-    leaderboard: (params = {}) => {
-      const qs = new URLSearchParams(params).toString()
-      return request('GET', `/stats/leaderboard${qs ? '?' + qs : ''}`)
-    },
+    leaderboard: ()            => request('GET', '/stats/leaderboard'),
     headToHead:  (a, b)        => request('GET', `/stats/head-to-head?player_a=${a}&player_b=${b}`),
-    milestones:  ()            => request('GET', '/stats/milestones')
+    recentGames: (limit = 15)  => request('GET', `/stats/recent-games?limit=${limit}`),
+    highlights:  (games = 10)  => request('GET', `/stats/highlights?games=${games}`)
   }
 }

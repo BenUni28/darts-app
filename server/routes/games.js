@@ -3,7 +3,6 @@ import { validateCreateGame, validateSubmitTurn } from '../middleware/validate.j
 import { httpError } from '../middleware/errors.js'
 import { createGame, getGameState, listGames, abandonGame, getGameById, getLegTurns } from '../db/queries/games.js'
 import { submitTurn, submitCricketTurn, undoLastTurn } from '../db/queries/turns.js'
-import { rebuildPlayerStats } from '../db/queries/stats.js'
 
 const router = Router()
 
@@ -52,14 +51,6 @@ router.post('/:id/turns', validateSubmitTurn, (req, res, next) => {
     const result = game.game_type === 'Cricket'
       ? submitCricketTurn({ gameId: gId, playerId: player_id, darts })
       : submitTurn({ gameId: gId, playerId: player_id, score, darts })
-
-    // If the game just completed, rebuild stats for all players in the game
-    if (result.gameComplete) {
-      const gameState = getGameState(gId)
-      for (const player of gameState.players) {
-        rebuildPlayerStats(player.id)
-      }
-    }
 
     // Return updated game state so the client can re-render
     const updatedState = getGameState(gId)

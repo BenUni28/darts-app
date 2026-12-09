@@ -1,48 +1,13 @@
 import db from '../connection.js'
+import { getPlayerStats } from './stats.js'
 
+// Stats are computed live (see stats.js) so they always match the game data.
 export function getAllPlayers() {
-  return db.prepare(`
-    SELECT
-      p.id, p.name, p.avatar, p.created_at, p.is_active,
-      COALESCE(ps.games_played, 0)  AS games_played,
-      COALESCE(ps.games_won, 0)     AS games_won,
-      COALESCE(ps.count_180, 0)     AS count_180,
-      COALESCE(ps.best_checkout, 0) AS best_checkout,
-      CASE
-        WHEN COALESCE(ps.total_turns, 0) = 0 THEN 0
-        ELSE ROUND(CAST(ps.total_scored AS REAL) / ps.total_turns, 2)
-      END AS avg_per_turn
-    FROM players p
-    LEFT JOIN player_stats ps ON p.id = ps.player_id
-    WHERE p.is_active = 1
-    ORDER BY p.name COLLATE NOCASE
-  `).all()
+  return getPlayerStats()
 }
 
 export function getPlayerById(id) {
-  return db.prepare(`
-    SELECT
-      p.*,
-      COALESCE(ps.games_played, 0)      AS games_played,
-      COALESCE(ps.games_won, 0)         AS games_won,
-      COALESCE(ps.legs_played, 0)       AS legs_played,
-      COALESCE(ps.legs_won, 0)          AS legs_won,
-      COALESCE(ps.total_turns, 0)       AS total_turns,
-      COALESCE(ps.total_scored, 0)      AS total_scored,
-      COALESCE(ps.best_checkout, 0)     AS best_checkout,
-      COALESCE(ps.highest_turn, 0)      AS highest_turn,
-      COALESCE(ps.count_180, 0)         AS count_180,
-      COALESCE(ps.count_140_plus, 0)    AS count_140_plus,
-      COALESCE(ps.count_100_plus, 0)    AS count_100_plus,
-      COALESCE(ps.count_bust, 0)        AS count_bust,
-      CASE
-        WHEN COALESCE(ps.total_turns, 0) = 0 THEN 0
-        ELSE ROUND(CAST(ps.total_scored AS REAL) / ps.total_turns, 2)
-      END AS avg_per_turn
-    FROM players p
-    LEFT JOIN player_stats ps ON p.id = ps.player_id
-    WHERE p.id = ?
-  `).get(id)
+  return getPlayerStats({ playerId: id, activeOnly: false })[0]
 }
 
 export function createPlayer({ name, avatar = null }) {
