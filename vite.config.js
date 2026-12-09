@@ -7,7 +7,7 @@ export default defineConfig({
     proxy: {
       // All /api requests from the frontend get forwarded to the Express server
       '/api': {
-        target: 'http://localhost:3001',
+        target: `http://localhost:${process.env.API_PORT || 3001}`,
         changeOrigin: true
       }
     }

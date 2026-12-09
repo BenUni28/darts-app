@@ -48,6 +48,13 @@ router.post('/:id/turns', validateSubmitTurn, (req, res, next) => {
     const game = getGameById(gId)
     if (!game) return next(httpError(404, 'Game not found'))
 
+    // Reject out-of-turn submits (e.g. a double-click while the UI was updating)
+    const state = getGameState(gId)
+    if (state.status !== 'in_progress') return next(httpError(409, 'Game is already finished'))
+    if (state.currentPlayerId !== Number(player_id)) {
+      return next(httpError(409, 'It is not this player\'s turn'))
+    }
+
     const result = game.game_type === 'Cricket'
       ? submitCricketTurn({ gameId: gId, playerId: player_id, darts })
       : submitTurn({ gameId: gId, playerId: player_id, score, darts })

@@ -1,20 +1,32 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="de">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DARTS-APP</title>
+  <meta name="theme-color" content="#0a0a0f" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Orbitron:wght@400;600;700;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/src/styles/main.css" />
 </head>
 <body>
+  <!-- Ambient background: glow orbs + perspective neon floor + CRT scanlines -->
+  <div class="bg-layer" aria-hidden="true">
+    <div class="bg-orb bg-orb-1"></div>
+    <div class="bg-orb bg-orb-2"></div>
+    <div class="bg-orb bg-orb-3"></div>
+    <div class="bg-floor"></div>
+  </div>
   <div class="scanlines"></div>
 
   <header class="app-header">
     <div class="header-left">
-      <span class="logo pixel-font">★ DARTS-APP ★</span>
+      <a href="#/" class="logo pixel-font" aria-label="Startseite">
+        <span class="logo-board" aria-hidden="true"></span>
+        <span class="logo-text">DARTS<span class="logo-dash">-</span>APP</span>
+      </a>
     </div>
     <nav class="header-nav" id="main-nav">
       <a href="#/" class="nav-link" data-route="/">PLAY</a>

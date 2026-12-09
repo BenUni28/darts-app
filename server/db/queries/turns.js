@@ -269,26 +269,76 @@ export function submitCricketTurn({ gameId, playerId, darts = [] }) {
 }
 
 /**
- * Undo the last turn in the active leg of a game.
- * Deletes the turn (and its darts cascade), reverts leg/game status if needed.
+ * Rebuild a Cricket leg's marks/points by replaying all remaining turns.
+ * Needed after an undo, because cricket_state only stores the running totals.
+ */
+function replayCricketLeg(gameId, legId) {
+  const allPlayerIds = db.prepare(
+    'SELECT player_id FROM game_players WHERE game_id = ? ORDER BY turn_order'
+  ).all(gameId).map(r => r.player_id)
+
+  const state = {}
+  const turns = db.prepare(
+    'SELECT id, player_id FROM turns WHERE leg_id = ? ORDER BY turn_number'
+  ).all(legId)
+  const dartsStmt = db.prepare(
+    'SELECT segment, multiplier FROM darts WHERE turn_id = ? ORDER BY dart_number'
+  )
+  for (const t of turns) {
+    for (const d of dartsStmt.all(t.id)) {
+      const { newMarks, pointsScored } =
+        processCricketDart(state, t.player_id, d.segment, d.multiplier, allPlayerIds)
+      if (!CRICKET_SEGMENTS.includes(d.segment)) continue
+      state[t.player_id] ??= {}
+      const prev = state[t.player_id][d.segment] ?? { marks: 0, points: 0 }
+      state[t.player_id][d.segment] = { marks: newMarks, points: prev.points + pointsScored }
+    }
+  }
+
+  db.prepare('UPDATE cricket_state SET marks = 0, points = 0 WHERE leg_id = ?').run(legId)
+  const upd = db.prepare(
+    'UPDATE cricket_state SET marks = ?, points = ? WHERE leg_id = ? AND player_id = ? AND segment = ?'
+  )
+  for (const [pid, segs] of Object.entries(state)) {
+    for (const [seg, v] of Object.entries(segs)) upd.run(v.marks, v.points, legId, Number(pid), Number(seg))
+  }
+}
+
+/**
+ * Undo the last turn of a game.
+ * • If a new leg was just started and is still empty, it is removed and the
+ *   previous leg's winning visit is undone (so a checkout can be corrected).
+ * • Re-opens a completed leg / game when its winning visit is undone.
+ * • Cricket: marks and points are rebuilt from the remaining darts.
  */
 export function undoLastTurn(gameId) {
   return db.transaction(() => {
-    // Find the active (or just-completed) leg
-    const leg = db.prepare(`
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId)
+    if (!game) throw new Error('Game not found')
+
+    let leg = db.prepare(`
       SELECT * FROM legs WHERE game_id = ?
       ORDER BY leg_number DESC LIMIT 1
     `).get(gameId)
     if (!leg) throw new Error('No leg found')
 
-    // Find the last turn
+    const countTurns = id =>
+      db.prepare('SELECT COUNT(*) AS n FROM turns WHERE leg_id = ?').get(id).n
+
+    // Fresh, empty leg after a leg win → drop it and step back into the previous leg
+    if (countTurns(leg.id) === 0 && leg.leg_number > 1) {
+      db.prepare('DELETE FROM legs WHERE id = ?').run(leg.id)   // cricket_state cascades
+      leg = db.prepare(`
+        SELECT * FROM legs WHERE game_id = ? ORDER BY leg_number DESC LIMIT 1
+      `).get(gameId)
+    }
+
     const lastTurn = db.prepare(`
       SELECT * FROM turns WHERE leg_id = ?
       ORDER BY turn_number DESC LIMIT 1
     `).get(leg.id)
-    if (!lastTurn) throw new Error('No turns to undo')
+    if (!lastTurn) throw new Error('Nothing to undo')
 
-    // If the leg was completed, reopen it and decrement legs_won
     if (leg.status === 'completed') {
       db.prepare(`
         UPDATE legs SET status = 'in_progress', winner_id = NULL, completed_at = NULL
@@ -300,8 +350,6 @@ export function undoLastTurn(gameId) {
         WHERE game_id = ? AND player_id = ?
       `).run(gameId, leg.winner_id)
 
-      // If the game was completed too, reopen it
-      const game = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId)
       if (game.status === 'completed') {
         db.prepare(`
           UPDATE games SET status = 'in_progress', winner_id = NULL, completed_at = NULL
@@ -310,8 +358,9 @@ export function undoLastTurn(gameId) {
       }
     }
 
-    // Delete the turn (darts cascade automatically)
-    db.prepare('DELETE FROM turns WHERE id = ?').run(lastTurn.id)
+    db.prepare('DELETE FROM turns WHERE id = ?').run(lastTurn.id)   // darts cascade
+
+    if (game.game_type === 'Cricket') replayCricketLeg(gameId, leg.id)
 
     return { undonePlayerId: lastTurn.player_id }
   })()

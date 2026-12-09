@@ -1,69 +1,7 @@
 import { api } from '../api.js'
 import { navigate } from '../router.js'
-
-// ─── Dart helpers (mirrored from game.js) ────────────────────────────────────
-function dartScore(segment, multiplier) {
-  if (segment === 0)  return 0
-  if (segment === 25) return multiplier === 2 ? 50 : 25
-  return segment * multiplier
-}
-
-function dartLabel(segment, multiplier) {
-  if (segment === 0)                      return 'MISS'
-  if (segment === 25 && multiplier === 2) return 'DB'
-  if (segment === 25)                     return 'BULL'
-  const prefix = multiplier === 3 ? 'T' : multiplier === 2 ? 'D' : 'S'
-  return `${prefix}${segment}`
-}
-
-function parseShortcode(buf) {
-  if (!buf) return null
-  const b = buf.toLowerCase()
-  if (b === '0' || b === 'm')  return { segment: 0,  multiplier: 1 }
-  if (b === 'b')               return { segment: 25, multiplier: 1 }
-  if (b === 'db')              return { segment: 25, multiplier: 2 }
-  if (/^\d{1,2}$/.test(b)) {
-    const n = Number(b)
-    if (n >= 1 && n <= 20) return { segment: n,  multiplier: 1 }
-    if (n === 25)          return { segment: 25, multiplier: 1 }
-  }
-  if (/^t\d{1,2}$/.test(b)) {
-    const n = Number(b.slice(1))
-    if (n >= 1 && n <= 20) return { segment: n, multiplier: 3 }
-  }
-  if (/^d\d{1,2}$/.test(b)) {
-    const n = Number(b.slice(1))
-    if (n >= 1 && n <= 20) return { segment: n,  multiplier: 2 }
-    if (n === 25)          return { segment: 25, multiplier: 2 }
-  }
-  return null
-}
-
-function isAutoComplete(buf) {
-  if (!buf) return false
-  const b = buf.toLowerCase()
-  if (b === '0' || b === 'm' || b === 'b' || b === 'db') return true
-  if (/^\d{2}$/.test(b)) { const n = Number(b); return (n >= 10 && n <= 20) || n === 25 }
-  if (/^[td]\d{2}$/.test(b)) {
-    const n = Number(b.slice(1))
-    if (b[0] === 't') return n >= 10 && n <= 20
-    if (b[0] === 'd') return (n >= 10 && n <= 20) || n === 25
-  }
-  return false
-}
-
-function couldBeValid(buf) {
-  if (!buf) return true
-  const b = buf.toLowerCase()
-  if (b === 't' || b === 'd' || b === 'm' || b === 'b' || b === 'db') return true
-  if (/^\d$/.test(b))   return true
-  if (/^\d{2}$/.test(b))   { const n = Number(b); return n >= 10 && n <= 25 }
-  if (/^t\d$/.test(b))     { const n = Number(b[1]); return n >= 1 && n <= 9 }
-  if (/^t\d{2}$/.test(b))  { const n = Number(b.slice(1)); return n >= 10 && n <= 20 }
-  if (/^d\d$/.test(b))     { const n = Number(b[1]); return n >= 1 && n <= 9 }
-  if (/^d\d{2}$/.test(b))  { const n = Number(b.slice(1)); return (n >= 10 && n <= 20) || n === 25 }
-  return false
-}
+import { makeDart, dartLabel, dartScore, parseShortcode, isAutoComplete, couldBeValid, KB_HINT } from '../darts.js'
+import { toast, esc, popText } from '../ui.js'
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export async function trainingPage(appEl, params) {
@@ -84,7 +22,9 @@ export async function trainingPage(appEl, params) {
 
   // ─── Computed stats ─────────────────────────────────────────────────────────
   function totalScored()  { return visits.reduce((s, v) => s + v.total, 0) }
-  function avg3Dart()     { return visits.length ? (totalScored() / visits.length).toFixed(1) : '0.0' }
+  // 3-dart average = points ÷ darts thrown × 3 (a visit may have < 3 darts)
+  function totalDarts()   { return visits.reduce((s, v) => s + v.darts.length, 0) }
+  function avg3Dart()     { return totalDarts() ? (totalScored() / totalDarts() * 3).toFixed(1) : '0.0' }
   function highestVisit() { return visits.length ? Math.max(...visits.map(v => v.total)) : 0 }
 
   // ─── Live stats bar ─────────────────────────────────────────────────────────
@@ -94,7 +34,7 @@ export async function trainingPage(appEl, params) {
     el.innerHTML = `
       <div class="training-stat">
         <div class="training-stat-val">${visits.length}</div>
-        <div class="training-stat-lbl">BESUCHE</div>
+        <div class="training-stat-lbl">AUFNAHMEN</div>
       </div>
       <div class="training-stat">
         <div class="training-stat-val text-cyan">${avg3Dart()}</div>
@@ -113,7 +53,7 @@ export async function trainingPage(appEl, params) {
 
   // ─── Input area HTML ────────────────────────────────────────────────────────
   function kbPreviewHTML() {
-    if (!kbBuffer) return `<span class="kb-hint">⌨ t20 · d16 · 18 · b · db · 0</span>`
+    if (!kbBuffer) return `<span class="kb-hint">${KB_HINT}</span>`
     const parsed = parseShortcode(kbBuffer)
     const info = parsed
       ? ` → <span class="kb-dart">${dartLabel(parsed.segment, parsed.multiplier)} (${dartScore(parsed.segment, parsed.multiplier)})</span>`
@@ -156,13 +96,13 @@ export async function trainingPage(appEl, params) {
         ${segments.map(n => `
           <button class="seg-btn" data-seg="${n}" ${done ? 'disabled' : ''}>${n}</button>
         `).join('')}
-        <button class="seg-btn seg-bull" data-seg="25" ${done ? 'disabled' : ''}>BULL</button>
+        <button class="seg-btn seg-bull" data-seg="25" ${done ? 'disabled' : ''}>${selectedMult >= 2 ? 'BULL 50' : 'BULL 25'}</button>
         <button class="seg-btn seg-miss" data-seg="0"  ${done ? 'disabled' : ''}>MISS</button>
       </div>
 
       <div class="flex gap-2" style="justify-content:center">
-        <button class="btn btn-ghost"   id="dart-remove" ${currentDarts.length === 0 ? 'disabled' : ''}>↩ REMOVE</button>
-        <button class="btn btn-primary" id="dart-enter"  ${currentDarts.length === 0 ? 'disabled' : ''}>ENTER</button>
+        <button class="btn btn-ghost"   id="dart-remove" ${currentDarts.length === 0 ? 'disabled' : ''}>↩ DART ZURÜCK</button>
+        <button class="btn btn-primary" id="dart-enter"  ${currentDarts.length === 0 ? 'disabled' : ''}>ENTER ⏎</button>
       </div>
     `
   }
@@ -180,7 +120,7 @@ export async function trainingPage(appEl, params) {
         </div>
 
         <div class="card text-center mb-4">
-          <div class="player-name">${playerAvatar} ${playerName}</div>
+          <div class="player-name">${playerAvatar} ${esc(playerName)}</div>
         </div>
 
         <div class="training-stats-bar mb-5" id="live-stats"></div>
@@ -210,6 +150,8 @@ export async function trainingPage(appEl, params) {
         selectedMult = Number(btn.dataset.mult)
         document.querySelectorAll('.mult-btn').forEach(b =>
           b.classList.toggle('active', b.dataset.mult === btn.dataset.mult))
+        const bull = document.querySelector('.seg-bull')
+        if (bull) bull.textContent = selectedMult >= 2 ? 'BULL 50' : 'BULL 25'
       })
     })
     document.querySelectorAll('.seg-btn').forEach(btn => {
@@ -225,7 +167,7 @@ export async function trainingPage(appEl, params) {
 
   function bindPage() {
     document.getElementById('end-btn').addEventListener('click', () => {
-      if (visits.length === 0) { alert('Noch keine Besuche aufgezeichnet.'); return }
+      if (visits.length === 0) { toast('Noch keine Aufnahme geworfen', 'warn'); return }
       renderSummary()
     })
     document.onkeydown = (e) => {
@@ -236,23 +178,21 @@ export async function trainingPage(appEl, params) {
   }
 
   // ─── Dart registration ──────────────────────────────────────────────────────
+  let busy = false
   function addDart(segment, multiplier) {
-    if (currentDarts.length >= 3) return
-    const mult = segment === 0 ? 1 : (segment === 25 && multiplier === 3) ? 2 : multiplier
-    currentDarts.push({
-      segment, multiplier: mult,
-      score: dartScore(segment, mult),
-      label: dartLabel(segment, mult)
-    })
+    if (busy || currentDarts.length >= 3) return
+    currentDarts.push(makeDart(segment, multiplier))
     selectedMult = 1
     updateInputArea()
-    if (currentDarts.length === 3) setTimeout(recordVisit, 700)
+    if (currentDarts.length === 3) { busy = true; setTimeout(() => { busy = false; recordVisit() }, 650) }
   }
 
   function recordVisit() {
     if (currentDarts.length === 0) return
     const darts = [...currentDarts]
-    visits.push({ darts, total: darts.reduce((s, d) => s + d.score, 0) })
+    const total = darts.reduce((s, d) => s + d.score, 0)
+    visits.push({ darts, total })
+    popText(document.getElementById('live-stats'), total === 180 ? '180!' : `+${total}`, total >= 100 ? 'pop-gold' : 'pop-green')
     currentDarts = []; selectedMult = 1; kbBuffer = ''
     updateInputArea()
     refreshStats()
@@ -310,7 +250,7 @@ export async function trainingPage(appEl, params) {
       .slice(0, 5)
       .map(([seg, cnt]) => `
         <div class="flex-between mb-3" style="font-size:12px">
-          <span class="text-cyan">${seg === '25' ? 'BULL' : seg}</span>
+          <span class="text-cyan">${seg === '25' ? 'BULL / 25' : seg}</span>
           <span>${cnt}×</span>
         </div>
       `).join('')
@@ -329,11 +269,11 @@ export async function trainingPage(appEl, params) {
           </div>
           <div class="card text-center">
             <div class="score-value score-lg text-gold">${high}</div>
-            <div class="text-muted mt-2" style="font-size:10px">HÖCHSTER BESUCH</div>
+            <div class="text-muted mt-2" style="font-size:10px">HÖCHSTE AUFNAHME</div>
           </div>
           <div class="card text-center">
             <div class="score-value score-md">${visits.length}</div>
-            <div class="text-muted mt-2" style="font-size:10px">BESUCHE</div>
+            <div class="text-muted mt-2" style="font-size:10px">AUFNAHMEN</div>
           </div>
           <div class="card text-center">
             <div class="score-value score-md">${total}</div>
