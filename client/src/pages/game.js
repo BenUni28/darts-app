@@ -574,7 +574,9 @@ export async function gamePage(appEl, params) {
   async function doAbandon() {
     const ok = await confirmDialog({
       title: 'SPIEL ABBRECHEN?',
-      text: 'Das Spiel wird beendet und zählt nicht für die Statistik.',
+      text: game.players.some(p => p.legs_won > 0)
+        ? 'Das Match wird beendet. Bereits fertig gespielte Legs bleiben in der Statistik, das laufende Leg wird verworfen.'
+        : 'Das Spiel wird beendet. Das laufende Leg wird verworfen und zählt nicht für die Statistik.',
       confirmLabel: 'ABBRECHEN', cancelLabel: 'WEITERSPIELEN', danger: true,
     })
     if (!ok) return

@@ -25,6 +25,10 @@ function esc(s) {
 const fmtAvg  = v => v === null || v === undefined ? '—' : Number(v).toFixed(2)
 const fmtName = p => `${p.avatar ?? '🎯'} ${esc(p.name)}`
 
+// Abandoned matches show up when at least one leg was finished
+const abortedTag = g => g.status === 'abandoned'
+  ? ' <span class="tag-aborted" title="Match abgebrochen – nur die fertigen Legs zählen">ABGEBR.</span>' : ''
+
 function formatLabel(g) {
   if (g.legs_to_win === 1) return 'LEG'
   return g.players.length === 2 ? `BO${g.legs_to_win * 2 - 1}` : `FT${g.legs_to_win}`
@@ -52,8 +56,10 @@ export async function statsPage(appEl) {
   }
 
   function leaderboardHTML() {
-    const active = leaderboard.filter(p => p.games_played > 0).sort(SORTS[sortBy][1])
-    const idle   = leaderboard.filter(p => p.games_played === 0)
+    // A player counts as soon as they finished a leg (also in an abandoned match)
+    const hasPlayed = p => p.games_played > 0 || p.legs_played > 0
+    const active = leaderboard.filter(hasPlayed).sort(SORTS[sortBy][1])
+    const idle   = leaderboard.filter(p => !hasPlayed(p))
 
     return `
       <div class="flex gap-2 mb-4" style="flex-wrap:wrap">
@@ -100,8 +106,9 @@ export async function statsPage(appEl) {
           Ohne Spiele: ${idle.map(fmtName).join(', ')}
         </div>` : ''}
       <div class="text-muted mt-3" style="font-size:9px;line-height:1.6">
-        Gewertet: alle abgeschlossenen Spiele (X01 + Cricket). AVG = 3-Dart-Average aus X01:
-        Punkte ÷ geworfene Darts × 3, Busts zählen mit 0 Punkten.
+        Spiele / Win %: abgeschlossene Matches (X01 + Cricket). AVG, Legs, 180er, Checkouts:
+        alle fertig gespielten Legs – auch aus abgebrochenen Matches.
+        AVG = Punkte ÷ geworfene Darts × 3, Busts zählen mit 0 Punkten.
       </div>
     `
   }
@@ -163,12 +170,12 @@ export async function statsPage(appEl) {
             return `
               <tr class="game-row" data-game="${g.id}">
                 <td style="white-space:nowrap" title="${fmtDateTime(g.completed_at)}">${fmtShort(g.completed_at)}</td>
-                <td style="white-space:nowrap">${g.game_type} <span class="text-muted">${formatLabel(g)}</span>${extra}</td>
+                <td style="white-space:nowrap">${g.game_type} <span class="text-muted">${formatLabel(g)}</span>${extra}${abortedTag(g)}</td>
                 <td style="white-space:nowrap"><span class="text-cyan">${a.legs_won}</span> : <span class="text-magenta">${b.legs_won}</span></td>
                 <td class="${(a.avg ?? 0) > (b.avg ?? 0) ? 'text-green' : ''}">${fmtAvg(a.avg)}</td>
                 <td class="${(b.avg ?? 0) > (a.avg ?? 0) ? 'text-green' : ''}">${fmtAvg(b.avg)}</td>
                 <td class="${g.winner_id === r.a.id ? 'text-cyan' : g.winner_id === r.b.id ? 'text-magenta' : ''}">
-                  ${winner ? esc(winner.name) : '—'}
+                  ${winner ? esc(winner.name) : g.status === 'abandoned' ? '<span class="text-muted">—</span>' : '—'}
                 </td>
               </tr>`
           }).join('')}
@@ -237,10 +244,10 @@ export async function statsPage(appEl) {
             return `
               <tr>
                 <td style="white-space:nowrap">${fmtDateTime(g.completed_at)}</td>
-                <td>${g.game_type} <span class="text-muted">${formatLabel(g)}</span></td>
+                <td>${g.game_type} <span class="text-muted">${formatLabel(g)}</span>${abortedTag(g)}</td>
                 <td>${g.players.map(p => `${esc(p.name)} <strong class="${p.id === g.winner_id ? 'text-gold' : ''}">${p.legs_won}</strong>`).join(' : ')}</td>
                 <td class="text-green">${g.game_type === 'Cricket' ? '—' : g.players.map(p => fmtAvg(p.avg)).join(' / ')}</td>
-                <td class="text-gold">${winner ? fmtName(winner) : '—'}</td>
+                <td class="text-gold">${winner ? fmtName(winner) : g.status === 'abandoned' ? '<span class="text-muted">kein Sieger</span>' : '—'}</td>
               </tr>`
           }).join('')}
         </tbody>

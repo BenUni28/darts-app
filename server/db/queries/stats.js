@@ -6,7 +6,10 @@ import db from '../connection.js'
 // (The old `player_stats` cache table is no longer read or written.)
 //
 // Conventions:
-//   • Only COMPLETED games count. Abandoned / running games are ignored.
+//   • Match results (games played / won, win %) only count COMPLETED games.
+//   • Everything thrown in a FINISHED LEG counts — also when the match was
+//     abandoned later (e.g. a best-of-3 stopped after leg 1). Unfinished legs
+//     and running games are ignored.
 //   • 3-dart average = points scored ÷ darts thrown × 3 (the official way).
 //     Bust visits count as darts thrown with 0 points.
 //     Darts per visit: from the `darts` table if entered dart-by-dart,
@@ -14,7 +17,7 @@ import db from '../connection.js'
 //   • Checkout = the visit that took a player to exactly 0 and won the leg.
 // ============================================================================
 
-// One row per X01 visit in a completed game, with darts thrown.
+// One row per X01 visit in a finished leg (completed or abandoned game).
 const X01_TURNS = `
   SELECT
     t.id, t.player_id, t.score, t.is_bust, t.remaining, t.created_at,
@@ -27,7 +30,9 @@ const X01_TURNS = `
   FROM turns t
   JOIN legs  l ON t.leg_id  = l.id
   JOIN games g ON l.game_id = g.id
-  WHERE g.status = 'completed' AND g.game_type IN ('501', '301')
+  WHERE l.status = 'completed'
+    AND g.status IN ('completed', 'abandoned')
+    AND g.game_type IN ('501', '301')
 `
 
 const avgExpr = (points, darts) =>
@@ -76,7 +81,7 @@ export function getPlayerStats({ playerId = null, activeOnly = true } = {}) {
         COUNT(l.id)                         AS legs_played,
         SUM(l.winner_id = gp.player_id)     AS legs_won
       FROM game_players gp
-      JOIN games g ON g.id = gp.game_id AND g.status = 'completed'
+      JOIN games g ON g.id = gp.game_id AND g.status IN ('completed', 'abandoned')
       JOIN legs  l ON l.game_id = g.id   AND l.status = 'completed'
       GROUP BY gp.player_id
     )
@@ -121,12 +126,19 @@ export function getLeaderboard() {
 }
 
 // ─── Game summaries (used by head-to-head and recent games) ────────────────
+// Games that appear in histories: completed ones, plus abandoned ones in which
+// at least one leg was finished (those legs count, the match has no winner).
+const COUNTED_GAME = `(
+  g.status = 'completed' OR (
+    g.status = 'abandoned' AND EXISTS (
+      SELECT 1 FROM legs lx WHERE lx.game_id = g.id AND lx.status = 'completed')))`
+
 function summarizeGames(gameIds) {
   if (gameIds.length === 0) return []
   const ids = JSON.stringify(gameIds)
 
   const games = db.prepare(`
-    SELECT id, game_type, started_at, completed_at, legs_to_win, double_out, winner_id
+    SELECT id, game_type, status, started_at, completed_at, legs_to_win, double_out, winner_id
     FROM games WHERE id IN (SELECT value FROM json_each(?))
     ORDER BY completed_at DESC, id DESC
   `).all(ids)
@@ -173,7 +185,7 @@ export function getHeadToHead(playerAId, playerBId) {
     SELECT g.id FROM games g
     JOIN game_players a ON a.game_id = g.id AND a.player_id = ?
     JOIN game_players b ON b.game_id = g.id AND b.player_id = ?
-    WHERE g.status = 'completed'
+    WHERE ${COUNTED_GAME}
   `).all(playerAId, playerBId).map(r => r.id)
 
   const games = summarizeGames(ids)
@@ -209,8 +221,8 @@ export function getHeadToHead(playerAId, playerBId) {
  */
 export function getRecentGames(limit = 15) {
   const ids = db.prepare(`
-    SELECT id FROM games WHERE status = 'completed'
-    ORDER BY completed_at DESC, id DESC LIMIT ?
+    SELECT g.id FROM games g WHERE ${COUNTED_GAME}
+    ORDER BY g.completed_at DESC, g.id DESC LIMIT ?
   `).all(limit).map(r => r.id)
   return summarizeGames(ids)
 }
@@ -221,9 +233,9 @@ export function getRecentGames(limit = 15) {
  */
 export function getHighlights({ games = 10, top = 3 } = {}) {
   const ids = JSON.stringify(db.prepare(`
-    SELECT id FROM games
-    WHERE status = 'completed' AND game_type IN ('501', '301')
-    ORDER BY completed_at DESC, id DESC LIMIT ?
+    SELECT g.id FROM games g
+    WHERE ${COUNTED_GAME} AND g.game_type IN ('501', '301')
+    ORDER BY g.completed_at DESC, g.id DESC LIMIT ?
   `).all(games).map(r => r.id))
 
   const pick = (cond, order) => db.prepare(`

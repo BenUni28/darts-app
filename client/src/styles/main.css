@@ -1763,3 +1763,9 @@ select.input { cursor: pointer; }
   .turn-badge, .starter-badge { font-size: 6px; top: 5px; }
   .turn-callout { margin-top: var(--space-3); }
 }
+
+.tag-aborted {
+  font-family: var(--font-pixel); font-size: 7px; letter-spacing: 1px;
+  color: var(--gold); border: 1px solid #ffd70066; padding: 2px 4px; margin-left: 4px;
+  vertical-align: middle;
+}
